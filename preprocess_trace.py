@@ -1,0 +1,45 @@
+from bcc import BPF
+import argparse
+from file_io import open_file, write_csv, to_dict
+
+parser = argparse.ArgumentParser(description='Collect data from \
+                                can_migrate_task function.')
+#parser.add_argument ('ndump', type=int, help='number of \
+#                     call instances collected')
+parser.add_argument ('-o', help='output file (default=dump.out)', \
+                     default='dump.out')
+parser.add_argument ('--console', help="print on console", \
+                     action='store_const', const=True, default=False)
+args = parser.parse_args ()
+
+c_file = 'preprocess_trace.c'
+
+b = BPF(src_file=c_file)
+
+b.attach_kprobe(event="can_migrate_task", fn_name="preprocess")
+b.attach_kretprobe(event="can_migrate_task", fn_name="can_migrate_task_ret")
+
+#print ("GENERATING {} DUMPS".format(args.ndump))
+
+
+ofile = open_file (args.o)
+
+def dump (cpu, data, size):
+    event = b["events"].event(data)
+    event = to_dict (event)
+    write_csv (event, ofile)
+
+
+b["events"].open_perf_buffer (dump)
+
+print ("Generating dumps. Press CTRL+C to stop data collection.")
+
+while True:
+    try:
+        b.perf_buffer_poll ();
+
+    except KeyboardInterrupt:
+        from file_io import writes
+        print ("\nGenerated %d dumps" % writes)
+        print ("Collected data written into %s" % args.o)
+        exit()
