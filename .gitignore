@@ -1,2 +1,4 @@
 **/__pycache_**
 **/trace-env/**
+*.out*
+*.csv*
