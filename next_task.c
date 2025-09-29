@@ -49,6 +49,8 @@ struct data_t {
 	s64 delta;
 	int src_cpu;
 	u64 return_value;
+	u32 next_pid;
+	u64 next_vruntime;
 };
 
 
@@ -101,6 +103,17 @@ int __pick_next_task_fair_ret (struct pt_regs *ctx) {
 		return 0;
 
 	struct data_t data = *data_ptr;
+
+	struct task_struct *next = (struct task_struct *)PT_REGS_RC (ctx);
+	u32 next_pid = 0;
+	u64 next_vruntime = 0;
+	if (next) {
+		bpf_probe_read_kernel(&next_pid, sizeof(next_pid), &next->pid);
+		bpf_probe_read_kernel(&next_vruntime, sizeof(next_vruntime), &next->se.vruntime);
+	}
+	data.next_pid = next_pid;
+	data.next_vruntime = next_vruntime;
+
 	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
 	return 0;
