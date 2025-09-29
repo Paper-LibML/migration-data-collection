@@ -54,7 +54,7 @@ struct data_t {
 
 BPF_PERF_OUTPUT(events);
 
-BPF_HASH (data_hash, u32, struct data_t);
+BPF_HASH(data_hash, u32, struct data_t, 1);
 
 
 int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
