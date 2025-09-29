@@ -17,8 +17,8 @@ c_file = 'next_task.c'
 
 b = BPF(src_file=c_file, cflags=['-I/home/gic/Documents/Flank/LAKE-linux-6.0/include', '-nostdinc'])
 
-b.attach_kprobe(event="can_migrate_task", fn_name="can_migrate_task_entry")
-b.attach_kretprobe(event="can_migrate_task", fn_name="can_migrate_task_ret")
+b.attach_kprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_entry")
+b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_ret")
 
 #print ("GENERATING {} DUMPS".format(args.ndump))
 

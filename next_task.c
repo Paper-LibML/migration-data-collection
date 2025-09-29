@@ -63,7 +63,7 @@ struct data_t {
 	s64 delta;
 	int src_cpu;
 	int dst_cpu;
-	int return_value;
+	u64 return_value;
 };
 
 
@@ -72,61 +72,65 @@ BPF_PERF_OUTPUT(events);
 BPF_HASH (data_hash, int, struct data_t);
 
 
-int can_migrate_task_entry (struct pt_regs *ctx, struct task_struct *p, 
-				 struct lb_env *env) {
-	/* Task in question's data->loading */
+int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
+	/* Collect data at entry of __pick_next_task_fair */
 	struct data_t data = {};
 	int key = 1;
-	int idle = env->idle;
 
-	data.pid = p->pid;
+	u64 pid_tgid = bpf_get_current_pid_tgid();
+	data.pid = (u32)pid_tgid;
 	data.ts = bpf_ktime_get_ns();
-	copy (data.comm, p->comm, TASK_COMM_LEN);
-	data.task_load_avg = p->se.avg.load_avg;
-	data.task_util_avg = p->se.avg.util_avg;
-	//data.task_failed_affine = p->se.statistics.nr_failed_migrations_affine;
-	//data.task_failed_running = p->se.statistics.nr_failed_migrations_running;
-	//data.task_failed_hot = p->se.statistics.nr_failed_migrations_hot;
-	data.task_vruntime = p->se.vruntime;
-	data.task_nr_migrations = p->se.nr_migrations;
-	data.start_runtime = p->se.exec_start;
+	bpf_get_current_comm(&data.comm, sizeof(data.comm));
 
-	/* Source runqueue data loading */
-	data.src_rq_load = env->src_rq->cfs.load.weight;
-	data.src_rq_load_avg = env->src_rq->cfs.avg.load_avg;
-	data.src_rq_nr_running = env->src_rq->cfs.nr_running;
-	data.src_rq_util_avg = env->src_rq->cfs.avg.util_avg;
+	/* Current task (prev) inferred from context */
+	struct task_struct *curr = (struct task_struct *)bpf_get_current_task();
 
-	/* Destiny runqueue data loading */
-	data.dst_rq_load = env->dst_rq->cfs.load.weight;
-	data.dst_rq_load_avg = env->dst_rq->cfs.avg.load_avg;
-	data.dst_rq_nr_running = env->dst_rq->cfs.nr_running;
-	data.dst_rq_util_avg = env->dst_rq->cfs.avg.util_avg;
+	/* Task data */
+	data.task_load = curr->se.load.weight;
+	data.task_load_avg = curr->se.avg.load_avg;
+	data.task_util_avg = curr->se.avg.util_avg;
+	data.task_vruntime = curr->se.vruntime;
+	data.task_nr_migrations = curr->se.nr_migrations;
+	data.start_runtime = curr->se.exec_start;
 
-	/* CPU domain context data loading */
-	data.imbalance = env->imbalance;
-	data.sd_nr_balance_failed = env->sd->nr_balance_failed;
-	data.sd_cache_nice_tries = env->sd->cache_nice_tries;
-	data.numa_preferred_nid = p->numa_preferred_nid;
-	data.cpu_idle = idle == CPU_IDLE;
-	data.cpu_not_idle = idle == CPU_NOT_IDLE;
-	data.cpu_newly_idle = idle == CPU_NEWLY_IDLE;
-	data.delta = env->src_rq->clock_task - p->se.exec_start;
-	data.src_cpu = env->src_cpu;
-	data.dst_cpu = env->dst_cpu;
-	data_hash.update (&key, &data);
+	/* Runqueue data (treat as source rq) */
+	data.src_rq_load = rq->cfs.load.weight;
+	data.src_rq_load_avg = rq->cfs.avg.load_avg;
+	data.src_rq_nr_running = rq->cfs.nr_running;
+	data.src_rq_util_avg = rq->cfs.avg.util_avg;
+
+	/* No destination rq in pick_next context */
+	data.dst_rq_load = 0;
+	data.dst_rq_load_avg = 0;
+	data.dst_rq_nr_running = 0;
+	data.dst_rq_util_avg = 0;
+
+	/* Domain/idle-related fields not available here */
+	data.sd_nr_balance_failed = 0;
+	data.sd_cache_nice_tries = 0;
+	data.cpu_idle = 0;
+	data.cpu_not_idle = 0;
+	data.cpu_newly_idle = 0;
+
+	data.numa_preferred_nid = curr->numa_preferred_nid;
+	data.delta = rq->clock_task - curr->se.exec_start;
+
+	data.src_cpu = bpf_get_smp_processor_id();
+	data.dst_cpu = -1;
+
+	data_hash.update(&key, &data);
 	return 0;
 }
 
-int can_migrate_task_ret (struct pt_regs *ctx) {
+int __pick_next_task_fair_ret (struct pt_regs *ctx) {
 	int key = 1;
 	struct data_t *data_ptr = (struct data_t *) data_hash.lookup (&key);
-	
+
 	if (!data_ptr)
 		return 0;
-	
+
 	struct data_t data = *data_ptr;
-	data.return_value = PT_REGS_RC (ctx);
+	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
 	return 0;
 }
