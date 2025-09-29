@@ -54,13 +54,13 @@ struct data_t {
 
 BPF_PERF_OUTPUT(events);
 
-BPF_HASH (data_hash, int, struct data_t);
+BPF_HASH (data_hash, u32, struct data_t);
 
 
 int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	/* Collect data at entry of __pick_next_task_fair */
 	struct data_t data = {};
-	int key = 1;
+	u32 key = 1;
 
 	u64 pid_tgid = bpf_get_current_pid_tgid();
 	data.pid = (u32)pid_tgid;
@@ -94,7 +94,7 @@ int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 }
 
 int __pick_next_task_fair_ret (struct pt_regs *ctx) {
-	int key = 1;
+	u32 key = 1;
 	struct data_t *data_ptr = (struct data_t *) data_hash.lookup (&key);
 
 	if (!data_ptr)
