@@ -3,44 +3,55 @@ from bcc import BPF
 import argparse
 from file_io import open_file, write_csv, to_dict
 
-parser = argparse.ArgumentParser(description='Collect data from \
-                                __pick_next_task_fair function.')
-#parser.add_argument ('ndump', type=int, help='number of \
+parser = argparse.ArgumentParser(
+    description="Collect data from \
+                                __pick_next_task_fair function."
+)
+# parser.add_argument ('ndump', type=int, help='number of \
 #                     call instances collected')
-parser.add_argument ('-o', help='output file (default=dump.out)', \
-                     default='dump.out')
-parser.add_argument ('--console', help="print on console", \
-                     action='store_const', const=True, default=False)
-args = parser.parse_args ()
+parser.add_argument("-o", help="output file (default=dump.out)", default="dump.out")
+parser.add_argument(
+    "--console",
+    help="print on console",
+    action="store_const",
+    const=True,
+    default=False,
+)
+args = parser.parse_args()
 
-c_file = 'next_task.c'
+c_file = "next_task.c"
 
-b = BPF(src_file=c_file, cflags=['-I/home/gic/Documents/Flank/LAKE-linux-6.0/include', '-nostdinc'])
+b = BPF(
+    src_file=c_file,
+    cflags=["-I/home/gic/Documents/Flank/LAKE-linux-6.0/include", "-nostdinc"],
+)
 
 b.attach_kprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_entry")
 b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_ret")
 
-#print ("GENERATING {} DUMPS".format(args.ndump))
+# print ("GENERATING {} DUMPS".format(args.ndump))
 
 
-ofile = open_file (args.o)
+ofile = open_file(args.o)
 
-def dump (cpu, data, size):
+
+def dump(cpu, data, size):
     event = b["events"].event(data)
-    event = to_dict (event)
-    write_csv (event, ofile)
+    event = to_dict(event)
+    write_csv(event, ofile)
 
 
-b["events"].open_perf_buffer (dump)
+b["events"].open_perf_buffer(dump)
 
-print ("Generating dumps. Press CTRL+C to stop data collection.")
+print("Generating dumps. Press CTRL+C to stop data collection.")
 
 while True:
     try:
-        b.perf_buffer_poll ();
+        b.perf_buffer_poll()
 
     except KeyboardInterrupt:
         from file_io import writes
-        print ("\nGenerated %d dumps" % writes)
-        print ("Collected data written into %s" % args.o)
+
+        print("\nGenerated %d dumps" % writes)
+        print("Collected data written into %s" % args.o)
         exit()
