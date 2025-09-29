@@ -42,27 +42,12 @@ struct data_t {
 	unsigned long src_rq_load_avg;
 	unsigned long src_rq_nr_running;
 	unsigned long src_rq_util_avg;
-	unsigned long dst_rq_load;
-	unsigned long dst_rq_load_avg;
-	unsigned int dst_rq_nr_running;
-	unsigned long dst_rq_util_avg;
-	//u64 task_failed_affine;
-	//u64 task_failed_running;
-	//u64 task_failed_hot;
-	unsigned int sd_nr_balance_failed;
-	u64 task_cache_hot;
 	u64 task_vruntime;
 	u64 task_nr_migrations;
 	u64 start_runtime;
-	long imbalance;
-	unsigned sd_cache_nice_tries;
-	int cpu_idle;
-	int cpu_not_idle;
-	int cpu_newly_idle;
 	int numa_preferred_nid;
 	s64 delta;
 	int src_cpu;
-	int dst_cpu;
 	u64 return_value;
 };
 
@@ -99,24 +84,10 @@ int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	data.src_rq_nr_running = rq->cfs.nr_running;
 	data.src_rq_util_avg = rq->cfs.avg.util_avg;
 
-	/* No destination rq in pick_next context */
-	data.dst_rq_load = 0;
-	data.dst_rq_load_avg = 0;
-	data.dst_rq_nr_running = 0;
-	data.dst_rq_util_avg = 0;
-
-	/* Domain/idle-related fields not available here */
-	data.sd_nr_balance_failed = 0;
-	data.sd_cache_nice_tries = 0;
-	data.cpu_idle = 0;
-	data.cpu_not_idle = 0;
-	data.cpu_newly_idle = 0;
-
 	data.numa_preferred_nid = curr->numa_preferred_nid;
 	data.delta = rq->clock_task - curr->se.exec_start;
 
 	data.src_cpu = bpf_get_smp_processor_id();
-	data.dst_cpu = -1;
 
 	data_hash.update(&key, &data);
 	return 0;
