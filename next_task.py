@@ -69,6 +69,42 @@ prev_energy = None
 # Use wrap value based on user choice
 WRAP_VAL = (1 << args.wrap_bits)
 
+# Temperature / thermal sensors setup: prefer package sensor by type, fallback to globs
+PKG_TYPE = "x86_pkg_temp"
+
+detected_paths = []
+for zone in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+    try:
+        with open(os.path.join(zone, "type"), "r") as f:
+            t = f.read().strip()
+        if t == PKG_TYPE:
+            detected_paths.append(os.path.join(zone, "temp"))
+    except Exception:
+        continue
+
+if detected_paths:
+    TEMP_PATHS = detected_paths
+else:
+    TEMP_GLOBS = [g.strip() for g in args.temp_globs.split(",") if g.strip()]
+    TEMP_PATHS = []
+    for g in TEMP_GLOBS:
+        TEMP_PATHS += sorted(glob.glob(g, recursive=True))
+    # unique sorted
+    TEMP_PATHS = sorted(dict.fromkeys(TEMP_PATHS))
+
+TFDS = []
+for p in TEMP_PATHS:
+    try:
+        fd = os.open(p, os.O_RDONLY)
+        TFDS.append(fd)
+    except Exception:
+        TFDS.append(None)
+
+# Fall back if none discovered
+if not TEMP_PATHS:
+    TEMP_PATHS = []
+    TFDS = []
+
 attrs = [
     "pid",
     "ts",
@@ -105,6 +141,19 @@ def read_energy_uj_from_fds():
             continue
     return total
 
+def read_temps_from_fds():
+    temps = []
+    for fd in TFDS:
+        if fd is None:
+            continue
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            data = os.read(fd, 32)
+            temps.append(int(data.decode().strip()))  # millidegrees C
+        except Exception:
+            continue
+    return temps
+
 
 def dump(cpu, data, size):
     global prev_energy
@@ -123,11 +172,24 @@ def dump(cpu, data, size):
     prev_energy = energy
     energy_j = energy / 1e6 if energy else 0.0
 
-    # convert BPF event to dict and append energy fields
+    # sample temperatures (millidegrees Celsius)
+    temps = read_temps_from_fds() if TFDS else []
+    if temps:
+        if args.temp_mode == "max":
+            cpu_temp_mC = max(temps)
+        else:
+            cpu_temp_mC = sum(temps) // len(temps)
+    else:
+        cpu_temp_mC = 0
+    cpu_temp_C = cpu_temp_mC / 1000.0 if cpu_temp_mC else 0.0
+
+    # convert BPF event to dict and append energy and temp fields
     ev = to_dict(event)
     ev["energy_uj"] = energy
     ev["energy_j"] = energy_j
     ev["delta_uj"] = delta
+    ev["cpu_temp_mC"] = cpu_temp_mC
+    ev["cpu_temp_C"] = cpu_temp_C
 
     # Print to console if requested
     if args.console:
@@ -136,6 +198,8 @@ def dump(cpu, data, size):
         print(f'energy_uj: {energy}')
         print(f'energy_j: {energy_j:.6f}')
         print(f'delta_uj: {delta}')
+        print(f'cpu_temp_mC: {cpu_temp_mC}')
+        print(f'cpu_temp_C: {cpu_temp_C:.3f}')
 
     # write to CSV
     write_csv(ev, ofile)
