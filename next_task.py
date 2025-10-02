@@ -32,13 +32,39 @@ b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair
 # print ("GENERATING {} DUMPS".format(args.ndump))
 
 
-ofile = open_file(args.o)
+# ofile = open_file(args.o)
+
+attrs = [
+    "pid",
+    "ts",
+    "comm",
+    "task_load",
+    "task_load_avg",
+    "task_util_avg",
+    "src_rq_load",
+    "src_rq_load_avg",
+    "src_rq_nr_running",
+    "src_rq_util_avg",
+    "task_vruntime",
+    "task_nr_migrations",
+    "start_runtime",
+    "numa_preferred_nid",
+    "delta",
+    "src_cpu",
+    "return_value",
+    "next_pid",
+    "next_vruntime",
+]
 
 
 def dump(cpu, data, size):
     event = b["events"].event(data)
-    event = to_dict(event)
-    write_csv(event, ofile)
+
+    for a in attrs:
+        print(f'{a}: {getattr(event, a)}')
+
+    # event = to_dict(event)
+    # write_csv(event, ofile)
 
 
 b["events"].open_perf_buffer(dump)
