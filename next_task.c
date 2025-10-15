@@ -113,8 +113,11 @@ int __pick_next_task_fair_ret (struct pt_regs *ctx) {
 	}
 	data.next_pid = next_pid;
 	data.next_vruntime = next_vruntime;
-
+    
 	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
+
+    // data_hash.delete(&key);
+
 	return 0;
 }

@@ -14,7 +14,9 @@ parser = argparse.ArgumentParser(
 )
 # parser.add_argument ('ndump', type=int, help='number of \
 #                     call instances collected')
-parser.add_argument("-o", metavar='csv_out', help="output file (default=dump.out)", default="dump.out")
+parser.add_argument(
+    "-o", metavar="out_file", help="output file prefix (default=out)", default="out"
+)
 parser.add_argument(
     "--console",
     help="print on console",
@@ -39,9 +41,19 @@ parser.add_argument(
     help="fallback globs for CPU temp sensors, comma-separated",
     default="/sys/class/thermal/thermal_zone*/temp,/sys/devices/platform/coretemp.*/hwmon/hwmon*/temp*_input",
 )
-parser.add_argument("--save-stdout", metavar="FILE", help="file to save command stdout; default <o>.cmd.stdout")
-parser.add_argument("--save-stderr", metavar="FILE", help="file to save command stderr; default <o>.cmd.stderr")
-parser.add_argument("--merge-stderr", action="store_true", help="merge stderr into stdout file")
+parser.add_argument(
+    "--save-stdout",
+    metavar="FILE",
+    help="file to save command stdout; default <o>.cmd.stdout",
+)
+parser.add_argument(
+    "--save-stderr",
+    metavar="FILE",
+    help="file to save command stderr; default <o>.cmd.stderr",
+)
+parser.add_argument(
+    "--merge-stderr", action="store_true", help="merge stderr into stdout file"
+)
 parser.add_argument(
     "cmd",
     nargs=argparse.REMAINDER,
@@ -64,15 +76,16 @@ print("Attached")
 # print ("GENERATING {} DUMPS".format(args.ndump))
 
 # Open output file for CSV
-ofile = open_file(args.o)
+csv_file = args.o + '.csv'
+ofile = open_file(csv_file)
 csvfile = csv.writer(ofile)
 
-print('Opened')
+print("Opened")
 
 # Energy / powercap setup: discover energy_uj files and pre-open fds
 ENERGY_GLOB = args.energy_glob
 # ENERGY_PATHS = sorted(glob.glob(ENERGY_GLOB, recursive=True))
-ENERGY_PATHS = ['/sys/class/powercap/intel-rapl:0/energy_uj']
+ENERGY_PATHS = ["/sys/class/powercap/intel-rapl:0/energy_uj"]
 
 print(ENERGY_GLOB, ENERGY_PATHS)
 
@@ -89,11 +102,11 @@ if not ENERGY_PATHS:
     ENERGY_PATHS = []
     FDS = []
 
-print(f'Energy paths: {ENERGY_PATHS}')
+print(f"Energy paths: {ENERGY_PATHS}")
 
 prev_energy = None
 # Use wrap value based on user choice
-WRAP_VAL = (1 << args.wrap_bits)
+WRAP_VAL = 1 << args.wrap_bits
 
 # Temperature / thermal sensors setup: prefer package sensor by type, fallback to globs
 PKG_TYPE = "x86_pkg_temp"
@@ -118,7 +131,7 @@ else:
     # unique sorted
     TEMP_PATHS = sorted(dict.fromkeys(TEMP_PATHS))
 
-print(f'TEMP_PATHS: {TEMP_PATHS}')
+print(f"TEMP_PATHS: {TEMP_PATHS}")
 
 TFDS = []
 for p in TEMP_PATHS:
@@ -172,6 +185,7 @@ def read_energy_uj_from_fds():
             continue
     return total
 
+
 def read_temps_from_fds():
     temps = []
     for fd in TFDS:
@@ -184,6 +198,9 @@ def read_temps_from_fds():
         except Exception:
             continue
     return temps
+
+
+rows_written = 0
 
 
 def dump(cpu, data, size):
@@ -219,18 +236,21 @@ def dump(cpu, data, size):
     row.append(cpu_temp_mC)
     # row.append(cpu_temp_C)
 
+    global rows_written
+    rows_written += 1
     csvfile.writerow(row)
 
     if args.console:
-        print('--- Entry')
+        print("--- Entry")
         for a in attrs:
-            print(f'{a}: {getattr(event, a)}')
-        print(f'energy_uj: {energy}')
-        print(f'energy_j: {energy_j:.6f}')
-        print(f'delta_uj: {delta}')
-        print(f'cpu_temp_mC: {cpu_temp_mC}')
-        print(f'cpu_temp_C: {cpu_temp_C:.3f}')
+            print(f"{a}: {getattr(event, a)}")
+        print(f"energy_uj: {energy}")
+        print(f"energy_j: {energy_j:.6f}")
+        print(f"delta_uj: {delta}")
+        print(f"cpu_temp_mC: {cpu_temp_mC}")
+        print(f"cpu_temp_C: {cpu_temp_C:.3f}")
         print()
+
 
 b["events"].open_perf_buffer(dump)
 
@@ -254,7 +274,9 @@ if not args.cmd:
 
 # Prepare stdout/stderr capture files
 stdout_path = args.save_stdout or (args.o + ".cmd.stdout")
-stderr_path = None if args.merge_stderr else (args.save_stderr or (args.o + ".cmd.stderr"))
+stderr_path = (
+    None if args.merge_stderr else (args.save_stderr or (args.o + ".cmd.stderr"))
+)
 
 cmd_stdout_f = None
 cmd_stderr_f = None
@@ -276,7 +298,7 @@ proc = subprocess.Popen(
     stderr=cmd_stderr_f if cmd_stderr_f is not None else None,
 )
 
-print("Generating dumps. Measuring until command exits:", ' '.join(args.cmd))
+print("Generating dumps. Measuring until command exits:", " ".join(args.cmd))
 if cmd_stdout_f:
     print(f"Command stdout -> {stdout_path}")
 if args.merge_stderr:
@@ -300,9 +322,8 @@ except KeyboardInterrupt:
     except Exception:
         pass
 finally:
-    from file_io import writes
-    print("\nGenerated %d dumps" % writes)
-    print("Collected data written into %s" % args.o)
+    print("\nGenerated %d dumps" % rows_written)
+    print("Collected data written into %s" % csv_file)
     # close any opened fds
     for fd in FDS:
         if fd:
