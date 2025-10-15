@@ -39,6 +39,9 @@ parser.add_argument(
     help="fallback globs for CPU temp sensors, comma-separated",
     default="/sys/class/thermal/thermal_zone*/temp,/sys/devices/platform/coretemp.*/hwmon/hwmon*/temp*_input",
 )
+parser.add_argument("--save-stdout", metavar="FILE", help="file to save command stdout; default <o>.cmd.stdout")
+parser.add_argument("--save-stderr", metavar="FILE", help="file to save command stderr; default <o>.cmd.stderr")
+parser.add_argument("--merge-stderr", action="store_true", help="merge stderr into stdout file")
 parser.add_argument(
     "cmd",
     nargs=argparse.REMAINDER,
@@ -249,10 +252,39 @@ if not args.cmd:
                 pass
     exit(1)
 
+# Prepare stdout/stderr capture files
+stdout_path = args.save_stdout or (args.o + ".cmd.stdout")
+stderr_path = None if args.merge_stderr else (args.save_stderr or (args.o + ".cmd.stderr"))
+
+cmd_stdout_f = None
+cmd_stderr_f = None
+try:
+    cmd_stdout_f = open(stdout_path, "wb")
+    if args.merge_stderr:
+        cmd_stderr_f = subprocess.STDOUT
+    else:
+        cmd_stderr_f = open(stderr_path, "wb")
+except Exception as e:
+    print(f"Failed to open command output files ({stdout_path}, {stderr_path}): {e}")
+    cmd_stdout_f = None
+    cmd_stderr_f = None
+
 # Launch the target command
-proc = subprocess.Popen(args.cmd)
+proc = subprocess.Popen(
+    args.cmd,
+    stdout=cmd_stdout_f if cmd_stdout_f else None,
+    stderr=cmd_stderr_f if cmd_stderr_f is not None else None,
+)
 
 print("Generating dumps. Measuring until command exits:", ' '.join(args.cmd))
+if cmd_stdout_f:
+    print(f"Command stdout -> {stdout_path}")
+if args.merge_stderr:
+    if cmd_stdout_f:
+        print(f"Command stderr merged into {stdout_path}")
+else:
+    if cmd_stderr_f and cmd_stderr_f is not subprocess.STDOUT:
+        print(f"Command stderr -> {stderr_path}")
 if ENERGY_PATHS:
     print("Discovered energy paths:", ENERGY_PATHS)
 else:
@@ -284,3 +316,14 @@ finally:
                 os.close(fd)
             except Exception:
                 pass
+    # close command output files
+    try:
+        if cmd_stdout_f and not cmd_stdout_f.closed:
+            cmd_stdout_f.close()
+    except Exception:
+        pass
+    try:
+        if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
+            cmd_stderr_f.close()
+    except Exception:
+        pass
