@@ -56,13 +56,13 @@ struct data_t {
 
 BPF_PERF_OUTPUT(events);
 
-BPF_HASH(data_hash, int, struct data_t);
+BPF_HASH(data_hash, u32, struct data_t);
 
 
 int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	/* Collect data at entry of __pick_next_task_fair */
 	struct data_t data = {};
-	u32 key = 1;
+	u32 cpu = bpf_get_smp_processor_id();
 
 	u64 pid_tgid = bpf_get_current_pid_tgid();
 	data.pid = (u32)pid_tgid;
@@ -91,13 +91,13 @@ int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 
 	data.src_cpu = bpf_get_smp_processor_id();
 
-	data_hash.update(&key, &data);
+	data_hash.update(&cpu, &data);
 	return 0;
 }
 
 int __pick_next_task_fair_ret (struct pt_regs *ctx) {
-	u32 key = 1;
-	struct data_t *data_ptr = (struct data_t *) data_hash.lookup (&key);
+	u32 cpu = bpf_get_smp_processor_id();
+	struct data_t *data_ptr = (struct data_t *) data_hash.lookup (&cpu);
 
 	if (!data_ptr)
 		return 0;
@@ -116,8 +116,7 @@ int __pick_next_task_fair_ret (struct pt_regs *ctx) {
     
 	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
-
-    // data_hash.delete(&key);
+	data_hash.delete(&cpu);
 
 	return 0;
 }

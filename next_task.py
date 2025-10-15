@@ -252,7 +252,12 @@ def dump(cpu, data, size):
         print()
 
 
-b["events"].open_perf_buffer(dump)
+lost_events = 0
+def on_lost(cpu, lost):
+    global lost_events
+    lost_events += lost
+
+b["events"].open_perf_buffer(dump, lost_cb=on_lost, page_cnt=256)
 
 # Require a command to run
 if not args.cmd:
@@ -314,7 +319,7 @@ else:
 
 try:
     while proc.poll() is None:
-        b.perf_buffer_poll(timeout=100)
+        b.perf_buffer_poll(timeout=25)
 except KeyboardInterrupt:
     print("Interrupted. Terminating command...")
     try:
@@ -324,6 +329,7 @@ except KeyboardInterrupt:
 finally:
     print("\nGenerated %d dumps" % rows_written)
     print("Collected data written into %s" % csv_file)
+    print(f"Lost events (perf buffer): {lost_events}")
     # close any opened fds
     for fd in FDS:
         if fd:
