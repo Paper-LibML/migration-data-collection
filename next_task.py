@@ -2,6 +2,7 @@ import argparse
 import csv
 import glob
 import os
+import subprocess
 
 from bcc import BPF
 
@@ -32,6 +33,16 @@ parser.add_argument(
     type=int,
     choices=(32, 64),
     default=64,
+)
+parser.add_argument(
+    "--temp-globs",
+    help="fallback globs for CPU temp sensors, comma-separated",
+    default="/sys/class/thermal/thermal_zone*/temp,/sys/devices/platform/coretemp.*/hwmon/hwmon*/temp*_input",
+)
+parser.add_argument(
+    "cmd",
+    nargs=argparse.REMAINDER,
+    help="Command to run; prefix with -- to separate script options",
 )
 args = parser.parse_args()
 
@@ -191,7 +202,7 @@ def dump(cpu, data, size):
 
     # sample temperatures (millidegrees Celsius)
     temps = read_temps_from_fds() if TFDS else []
-    cpu_temp_mC = max(temps)
+    cpu_temp_mC = max(temps) if temps else 0
     cpu_temp_C = cpu_temp_mC / 1000.0 if cpu_temp_mC else 0.0
 
     row = []
@@ -220,26 +231,56 @@ def dump(cpu, data, size):
 
 b["events"].open_perf_buffer(dump)
 
-print("Generating dumps. Press CTRL+C to stop data collection.")
+# Require a command to run
+if not args.cmd:
+    print("No command given. Usage: next_task.py [options] -- <command> [args...]")
+    # close any opened fds before exiting
+    for fd in FDS:
+        if fd:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+    for fd in TFDS:
+        if fd:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+    exit(1)
+
+# Launch the target command
+proc = subprocess.Popen(args.cmd)
+
+print("Generating dumps. Measuring until command exits:", ' '.join(args.cmd))
 if ENERGY_PATHS:
     print("Discovered energy paths:", ENERGY_PATHS)
 else:
     print("No energy_uj paths discovered under", ENERGY_GLOB)
 
-while True:
+try:
+    while proc.poll() is None:
+        b.perf_buffer_poll(timeout=100)
+except KeyboardInterrupt:
+    print("Interrupted. Terminating command...")
     try:
-        b.perf_buffer_poll()
-
-    except KeyboardInterrupt:
-        from file_io import writes
-
-        print("\nGenerated %d dumps" % writes)
-        print("Collected data written into %s" % args.o)
-        # close any opened fds
-        for fd in FDS:
-            if fd:
-                try:
-                    os.close(fd)
-                except Exception:
-                    pass
-        exit()
+        proc.terminate()
+    except Exception:
+        pass
+finally:
+    from file_io import writes
+    print("\nGenerated %d dumps" % writes)
+    print("Collected data written into %s" % args.o)
+    # close any opened fds
+    for fd in FDS:
+        if fd:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+    for fd in TFDS:
+        if fd:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
