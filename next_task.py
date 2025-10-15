@@ -3,6 +3,7 @@ import csv
 import glob
 import os
 import subprocess
+import time
 
 from bcc import BPF
 
@@ -169,7 +170,7 @@ attrs = [
 ]
 
 
-csvfile.writerow(attrs + ["energy", "energy_j", "delta", "cpu_temp_mC"])
+csvfile.writerow(attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"])
 
 
 def read_energy_uj_from_fds():
@@ -201,11 +202,14 @@ def read_temps_from_fds():
 
 
 rows_written = 0
+cmd_start_mono = None
 
 
 def dump(cpu, data, size):
     global prev_energy
+    global cmd_start_mono
     event = b["events"].event(data)
+    elapsed_s = 0.0 if cmd_start_mono is None else (time.monotonic() - cmd_start_mono)
 
     # sample energy (microjoules)
     energy = read_energy_uj_from_fds() if FDS else 0
@@ -235,6 +239,7 @@ def dump(cpu, data, size):
     row.append(delta)
     row.append(cpu_temp_mC)
     # row.append(cpu_temp_C)
+    row.append(elapsed_s)
 
     global rows_written
     rows_written += 1
@@ -249,6 +254,7 @@ def dump(cpu, data, size):
         print(f"delta_uj: {delta}")
         print(f"cpu_temp_mC: {cpu_temp_mC}")
         print(f"cpu_temp_C: {cpu_temp_C:.3f}")
+        print(f"cmd_elapsed_s: {elapsed_s:.3f}")
         print()
 
 
@@ -302,6 +308,7 @@ proc = subprocess.Popen(
     stdout=cmd_stdout_f if cmd_stdout_f else None,
     stderr=cmd_stderr_f if cmd_stderr_f is not None else None,
 )
+cmd_start_mono = time.monotonic()
 
 print("Generating dumps. Measuring until command exits:", " ".join(args.cmd))
 if cmd_stdout_f:
@@ -330,6 +337,8 @@ finally:
     print("\nGenerated %d dumps" % rows_written)
     print("Collected data written into %s" % csv_file)
     print(f"Lost events (perf buffer): {lost_events}")
+    if cmd_start_mono is not None:
+        print(f"Command runtime: {time.monotonic() - cmd_start_mono:.3f} s")
     # close any opened fds
     for fd in FDS:
         if fd:
