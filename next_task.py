@@ -1,9 +1,11 @@
+import argparse
+import csv
+import glob
+import os
+
 from bcc import BPF
 
-import argparse
-import os
-import glob
-from file_io import open_file, write_csv, to_dict
+from file_io import open_file
 
 parser = argparse.ArgumentParser(
     description="Collect data from \
@@ -11,7 +13,7 @@ parser = argparse.ArgumentParser(
 )
 # parser.add_argument ('ndump', type=int, help='number of \
 #                     call instances collected')
-parser.add_argument("-o", help="output file (default=dump.out)", default="dump.out")
+parser.add_argument("-o", metavar='csv_out', help="output file (default=dump.out)", default="dump.out")
 parser.add_argument(
     "--console",
     help="print on console",
@@ -43,15 +45,23 @@ b = BPF(
 b.attach_kprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_entry")
 b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_ret")
 
-# print ("GENERATING {} DUMPS".format(args.ndump))
+print("Attached")
 
+# print ("GENERATING {} DUMPS".format(args.ndump))
 
 # Open output file for CSV
 ofile = open_file(args.o)
+csvfile = csv.writer(ofile)
+
+print('Opened')
 
 # Energy / powercap setup: discover energy_uj files and pre-open fds
 ENERGY_GLOB = args.energy_glob
-ENERGY_PATHS = sorted(glob.glob(ENERGY_GLOB, recursive=True))
+# ENERGY_PATHS = sorted(glob.glob(ENERGY_GLOB, recursive=True))
+ENERGY_PATHS = ['/sys/class/powercap/intel-rapl:0/energy_uj']
+
+print(ENERGY_GLOB, ENERGY_PATHS)
+
 FDS = []
 for p in ENERGY_PATHS:
     try:
@@ -64,6 +74,8 @@ for p in ENERGY_PATHS:
 if not ENERGY_PATHS:
     ENERGY_PATHS = []
     FDS = []
+
+print(f'Energy paths: {ENERGY_PATHS}')
 
 prev_energy = None
 # Use wrap value based on user choice
@@ -91,6 +103,8 @@ else:
         TEMP_PATHS += sorted(glob.glob(g, recursive=True))
     # unique sorted
     TEMP_PATHS = sorted(dict.fromkeys(TEMP_PATHS))
+
+print(f'TEMP_PATHS: {TEMP_PATHS}')
 
 TFDS = []
 for p in TEMP_PATHS:
@@ -126,6 +140,9 @@ attrs = [
     "next_pid",
     "next_vruntime",
 ]
+
+
+csvfile.writerow(attrs + ["energy", "energy_j", "delta", "cpu_temp_mC"])
 
 
 def read_energy_uj_from_fds():
@@ -174,25 +191,24 @@ def dump(cpu, data, size):
 
     # sample temperatures (millidegrees Celsius)
     temps = read_temps_from_fds() if TFDS else []
-    if temps:
-        if args.temp_mode == "max":
-            cpu_temp_mC = max(temps)
-        else:
-            cpu_temp_mC = sum(temps) // len(temps)
-    else:
-        cpu_temp_mC = 0
+    cpu_temp_mC = max(temps)
     cpu_temp_C = cpu_temp_mC / 1000.0 if cpu_temp_mC else 0.0
 
-    # convert BPF event to dict and append energy and temp fields
-    ev = to_dict(event)
-    ev["energy_uj"] = energy
-    ev["energy_j"] = energy_j
-    ev["delta_uj"] = delta
-    ev["cpu_temp_mC"] = cpu_temp_mC
-    ev["cpu_temp_C"] = cpu_temp_C
+    row = []
 
-    # Print to console if requested
+    for a in attrs:
+        row.append(getattr(event, a))
+
+    row.append(energy)
+    row.append(energy_j)
+    row.append(delta)
+    row.append(cpu_temp_mC)
+    # row.append(cpu_temp_C)
+
+    csvfile.writerow(row)
+
     if args.console:
+        print('--- Entry')
         for a in attrs:
             print(f'{a}: {getattr(event, a)}')
         print(f'energy_uj: {energy}')
@@ -200,10 +216,7 @@ def dump(cpu, data, size):
         print(f'delta_uj: {delta}')
         print(f'cpu_temp_mC: {cpu_temp_mC}')
         print(f'cpu_temp_C: {cpu_temp_C:.3f}')
-
-    # write to CSV
-    write_csv(ev, ofile)
-
+        print()
 
 b["events"].open_perf_buffer(dump)
 
