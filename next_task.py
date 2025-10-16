@@ -265,101 +265,130 @@ def on_lost(cpu, lost):
 
 b["events"].open_perf_buffer(dump, lost_cb=on_lost, page_cnt=256)
 
-# Require a command to run
-if not args.cmd:
-    print("No command given. Usage: next_task.py [options] -- <command> [args...]")
-    # close any opened fds before exiting
-    for fd in FDS:
-        if fd:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-    for fd in TFDS:
-        if fd:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-    exit(1)
+# No command given: run until CTRL-C (handled below)
 
-# Prepare stdout/stderr capture files
-stdout_path = args.save_stdout or (args.o + ".cmd.stdout")
-stderr_path = (
-    None if args.merge_stderr else (args.save_stderr or (args.o + ".cmd.stderr"))
-)
-
+# Prepare stdout/stderr capture files if running a command
 cmd_stdout_f = None
 cmd_stderr_f = None
-try:
-    cmd_stdout_f = open(stdout_path, "wb")
-    if args.merge_stderr:
-        cmd_stderr_f = subprocess.STDOUT
-    else:
-        cmd_stderr_f = open(stderr_path, "wb")
-except Exception as e:
-    print(f"Failed to open command output files ({stdout_path}, {stderr_path}): {e}")
-    cmd_stdout_f = None
-    cmd_stderr_f = None
 
-# Launch the target command
-proc = subprocess.Popen(
-    args.cmd,
-    stdout=cmd_stdout_f if cmd_stdout_f else None,
-    stderr=cmd_stderr_f if cmd_stderr_f is not None else None,
-)
-cmd_start_mono = time.monotonic()
+if args.cmd:
+    stdout_path = args.save_stdout or (args.o + ".cmd.stdout")
+    stderr_path = (
+        None if args.merge_stderr else (args.save_stderr or (args.o + ".cmd.stderr"))
+    )
 
-print("Generating dumps. Measuring until command exits:", " ".join(args.cmd))
-if cmd_stdout_f:
-    print(f"Command stdout -> {stdout_path}")
-if args.merge_stderr:
+    try:
+        cmd_stdout_f = open(stdout_path, "wb")
+        if args.merge_stderr:
+            cmd_stderr_f = subprocess.STDOUT
+        else:
+            cmd_stderr_f = open(stderr_path, "wb")
+    except Exception as e:
+        print(f"Failed to open command output files ({stdout_path}, {stderr_path}): {e}")
+        cmd_stdout_f = None
+        cmd_stderr_f = None
+
+    # Launch the target command
+    proc = subprocess.Popen(
+        args.cmd,
+        stdout=cmd_stdout_f if cmd_stdout_f else None,
+        stderr=cmd_stderr_f if cmd_stderr_f is not None else None,
+    )
+    cmd_start_mono = time.monotonic()
+
+    print("Generating dumps. Measuring until command exits:", " ".join(args.cmd))
     if cmd_stdout_f:
-        print(f"Command stderr merged into {stdout_path}")
-else:
-    if cmd_stderr_f and cmd_stderr_f is not subprocess.STDOUT:
-        print(f"Command stderr -> {stderr_path}")
-if ENERGY_PATHS:
-    print("Discovered energy paths:", ENERGY_PATHS)
-else:
-    print("No energy_uj paths discovered under", ENERGY_GLOB)
+        print(f"Command stdout -> {stdout_path}")
+    if args.merge_stderr:
+        if cmd_stdout_f:
+            print(f"Command stderr merged into {stdout_path}")
+    else:
+        if cmd_stderr_f and cmd_stderr_f is not subprocess.STDOUT:
+            print(f"Command stderr -> {stderr_path}")
+    if ENERGY_PATHS:
+        print("Discovered energy paths:", ENERGY_PATHS)
+    else:
+        print("No energy_uj paths discovered under", ENERGY_GLOB)
 
-try:
-    while proc.poll() is None:
-        b.perf_buffer_poll(timeout=25)
-except KeyboardInterrupt:
-    print("Interrupted. Terminating command...")
     try:
-        proc.terminate()
-    except Exception:
-        pass
-finally:
-    print("\nGenerated %d dumps" % rows_written)
-    print("Collected data written into %s" % csv_file)
-    print(f"Lost events (perf buffer): {lost_events}")
-    if cmd_start_mono is not None:
-        print(f"Command runtime: {time.monotonic() - cmd_start_mono:.3f} s")
-    # close any opened fds
-    for fd in FDS:
-        if fd:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-    for fd in TFDS:
-        if fd:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-    # close command output files
+        while proc.poll() is None:
+            b.perf_buffer_poll(timeout=25)
+    except KeyboardInterrupt:
+        print("Interrupted. Terminating command...")
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    finally:
+        print("\nGenerated %d dumps" % rows_written)
+        print("Collected data written into %s" % csv_file)
+        print(f"Lost events (perf buffer): {lost_events}")
+        if cmd_start_mono is not None:
+            print(f"Command runtime: {time.monotonic() - cmd_start_mono:.3f} s")
+        # close any opened fds
+        for fd in FDS:
+            if fd:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+        for fd in TFDS:
+            if fd:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+        # close command output files
+        try:
+            if cmd_stdout_f and not cmd_stdout_f.closed:
+                cmd_stdout_f.close()
+        except Exception:
+            pass
+        try:
+            if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
+                cmd_stderr_f.close()
+        except Exception:
+            pass
+else:
+    print("No command given. Running until CTRL-C.")
+    if ENERGY_PATHS:
+        print("Discovered energy paths:", ENERGY_PATHS)
+    else:
+        print("No energy_uj paths discovered under", ENERGY_GLOB)
+
+    cmd_start_mono = time.monotonic()
     try:
-        if cmd_stdout_f and not cmd_stdout_f.closed:
-            cmd_stdout_f.close()
-    except Exception:
-        pass
-    try:
-        if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
-            cmd_stderr_f.close()
-    except Exception:
-        pass
+        while True:
+            b.perf_buffer_poll(timeout=25)
+    except KeyboardInterrupt:
+        print("Interrupted. Exiting...")
+    finally:
+        print("\nGenerated %d dumps" % rows_written)
+        print("Collected data written into %s" % csv_file)
+        print(f"Lost events (perf buffer): {lost_events}")
+        if cmd_start_mono is not None:
+            print(f"Runtime: {time.monotonic() - cmd_start_mono:.3f} s")
+        # close any opened fds
+        for fd in FDS:
+            if fd:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+        for fd in TFDS:
+            if fd:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+        # close command output files (guarded; typically none opened in this branch)
+        try:
+            if cmd_stdout_f and not cmd_stdout_f.closed:
+                cmd_stdout_f.close()
+        except Exception:
+            pass
+        try:
+            if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
+                cmd_stderr_f.close()
+        except Exception:
+            pass
