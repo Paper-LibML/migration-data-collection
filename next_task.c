@@ -58,6 +58,33 @@ BPF_PERF_OUTPUT(events);
 
 BPF_HASH(data_hash, u32, struct data_t);
 
+struct rqkey {
+	u32 cpu;
+	u32 pid;
+};
+BPF_HASH(rq_wait, struct rqkey, u64);
+
+
+int enqueue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *p, int flags) {
+	struct rqkey k = {};
+	u64 vr = 0;
+
+	// Read fields safely
+	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
+	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
+	bpf_probe_read_kernel(&vr, sizeof(vr), &p->se.vruntime);
+
+	rq_wait.update(&k, &vr);
+	return 0;
+}
+
+int dequeue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *p, int flags) {
+	struct rqkey k = {};
+	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
+	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
+	rq_wait.delete(&k);
+	return 0;
+}
 
 int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	/* Collect data at entry of __pick_next_task_fair */

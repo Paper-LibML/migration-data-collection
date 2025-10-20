@@ -71,6 +71,8 @@ b = BPF(
 
 b.attach_kprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_entry")
 b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_ret")
+b.attach_kprobe(event="enqueue_task_fair", fn_name="enqueue_task_fair_entry")
+b.attach_kprobe(event="dequeue_task_fair", fn_name="dequeue_task_fair_entry")
 
 print("Attached")
 
@@ -255,6 +257,20 @@ def dump(cpu, data, size):
         print(f"cpu_temp_mC: {cpu_temp_mC}")
         print(f"cpu_temp_C: {cpu_temp_C:.3f}")
         print(f"cmd_elapsed_s: {elapsed_s:.3f}")
+        # Snapshot CFS waiting tasks for this CPU from rq_wait map
+        try:
+            rq_wait = b.get_table("rq_wait")
+            waiting = []
+            for k, v in rq_wait.items():
+                if k.cpu == cpu:
+                    waiting.append((k.pid, int(v.value)))
+            waiting.sort(key=lambda x: x[1])
+            if waiting:
+                print("waiting_pids_vruntime:", ", ".join(f"{pid}:{vr}" for pid, vr in waiting))
+            else:
+                print("waiting_pids_vruntime: <none>")
+        except Exception as e:
+            print(f"waiting_pids_vruntime: <error> {e}")
         print()
 
 
