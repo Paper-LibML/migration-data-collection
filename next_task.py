@@ -1,6 +1,8 @@
 import argparse
 import csv
 import glob
+import itertools
+import logging
 import os
 import subprocess
 import time
@@ -79,8 +81,8 @@ print("Attached")
 # print ("GENERATING {} DUMPS".format(args.ndump))
 
 # Open output file for CSV
-csv_file = args.o + '.csv'
-ofile = open_file(csv_file)
+csv_file = args.o + ".csv"
+ofile = open(csv_file, "w")
 csvfile = csv.writer(ofile)
 
 print("Opened")
@@ -172,7 +174,9 @@ attrs = [
 ]
 
 
-csvfile.writerow(attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"])
+csvfile.writerow(
+    attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"]
+)
 
 
 def read_energy_uj_from_fds():
@@ -205,6 +209,8 @@ def read_temps_from_fds():
 
 rows_written = 0
 cmd_start_mono = None
+
+logging.basicConfig(level=logging.INFO)
 
 
 def dump(cpu, data, size):
@@ -257,27 +263,58 @@ def dump(cpu, data, size):
         print(f"cpu_temp_mC: {cpu_temp_mC}")
         print(f"cpu_temp_C: {cpu_temp_C:.3f}")
         print(f"cmd_elapsed_s: {elapsed_s:.3f}")
-        # Snapshot CFS waiting tasks for this CPU from rq_wait map
-        try:
-            rq_wait = b.get_table("rq_wait")
-            waiting = []
-            for k, v in rq_wait.items():
-                if k.cpu == cpu:
-                    waiting.append((k.pid, int(v.value)))
-            waiting.sort(key=lambda x: x[1])
+
+        print()
+
+    # Snapshot CFS waiting tasks for this CPU from rq_wait map
+    try:
+        rq_wait = b.get_table("rq_wait")
+        waiting = []
+        for k, v in rq_wait.items():
+            if k.cpu == cpu:
+                waiting.append((k.pid, int(v.value)))
+
+        waiting.sort(key=lambda x: x[1])
+
+        if waiting:
+            if event.next_vruntime <= waiting[0][1]:
+                print("Smallest one chosen")
+            else:
+                print("FUBAR")
+        else:
+            print("Only one waiting")
+
+        csvfile.writerow(
+            itertools.chain(
+                (f"{pid}:{vr}" for pid, vr in waiting),
+                [f"{event.next_pid}:{event.next_vruntime}"],
+            )
+        )
+
+        if event.next_pid not in (w[0] for w in waiting):
+            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} not tracked")
+        else:
+            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} WAS tracked")
+
+        if args.console:
             if waiting:
-                print("waiting_pids_vruntime:", ", ".join(f"{pid}:{vr}" for pid, vr in waiting))
+                print(
+                    "waiting_pids_vruntime:",
+                    ", ".join(f"{pid}:{vr}" for pid, vr in waiting),
+                )
             else:
                 print("waiting_pids_vruntime: <none>")
-        except Exception as e:
-            print(f"waiting_pids_vruntime: <error> {e}")
-        print()
+    except Exception as e:
+        print(f"waiting_pids_vruntime: <error> {e}")
 
 
 lost_events = 0
+
+
 def on_lost(cpu, lost):
     global lost_events
     lost_events += lost
+
 
 b["events"].open_perf_buffer(dump, lost_cb=on_lost, page_cnt=256)
 
@@ -300,7 +337,9 @@ if args.cmd:
         else:
             cmd_stderr_f = open(stderr_path, "wb")
     except Exception as e:
-        print(f"Failed to open command output files ({stdout_path}, {stderr_path}): {e}")
+        print(
+            f"Failed to open command output files ({stdout_path}, {stderr_path}): {e}"
+        )
         cmd_stdout_f = None
         cmd_stderr_f = None
 
@@ -361,7 +400,10 @@ if args.cmd:
         except Exception:
             pass
         try:
-            if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
+            if (
+                cmd_stderr_f not in (None, subprocess.STDOUT)
+                and not cmd_stderr_f.closed
+            ):
                 cmd_stderr_f.close()
         except Exception:
             pass
@@ -404,7 +446,10 @@ else:
         except Exception:
             pass
         try:
-            if cmd_stderr_f not in (None, subprocess.STDOUT) and not cmd_stderr_f.closed:
+            if (
+                cmd_stderr_f not in (None, subprocess.STDOUT)
+                and not cmd_stderr_f.closed
+            ):
                 cmd_stderr_f.close()
         except Exception:
             pass

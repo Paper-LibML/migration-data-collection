@@ -69,7 +69,6 @@ int enqueue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_str
 	struct rqkey k = {};
 	u64 vr = 0;
 
-	// Read fields safely
 	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
 	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
 	bpf_probe_read_kernel(&vr, sizeof(vr), &p->se.vruntime);
@@ -82,8 +81,9 @@ int dequeue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_str
 	struct rqkey k = {};
 	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
 	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
-	rq_wait.delete(&k);
-	return 0;
+
+    rq_wait.delete(&k);
+    return 0;
 }
 
 int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
