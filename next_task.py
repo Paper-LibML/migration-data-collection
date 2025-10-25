@@ -210,7 +210,7 @@ def read_temps_from_fds():
 rows_written = 0
 cmd_start_mono = None
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.ERROR)
 
 
 def dump(cpu, data, size):
@@ -278,11 +278,11 @@ def dump(cpu, data, size):
 
         if waiting:
             if event.next_vruntime <= waiting[0][1]:
-                print("Smallest one chosen")
+                logging.info("Smallest one chosen")
             else:
-                print("FUBAR")
+                logging.info("FUBAR")
         else:
-            print("Only one waiting")
+            logging.info("Only one waiting")
 
         csvfile.writerow(
             itertools.chain(
