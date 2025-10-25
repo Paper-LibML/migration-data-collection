@@ -311,12 +311,23 @@ def dump(cpu, data, size):
 lost_events = 0
 
 
-def on_lost(cpu, lost):
+def on_lost_compat(lost_or_cpu, maybe_lost=None):
     global lost_events
+    if maybe_lost is None:
+        # BCC lost callback called with single argument: lost
+        try:
+            lost = int(lost_or_cpu)
+        except Exception:
+            lost = 0
+    else:
+        try:
+            lost = int(maybe_lost)
+        except Exception:
+            lost = 0
     lost_events += lost
 
 
-b["events"].open_perf_buffer(dump, lost_cb=on_lost, page_cnt=256)
+b["events"].open_perf_buffer(dump, lost_cb=on_lost_compat, page_cnt=256)
 
 # No command given: run until CTRL-C (handled below)
 
