@@ -71,8 +71,8 @@ b = BPF(
     cflags=["-I/home/gic/Documents/Flank/LAKE-linux-6.0/include", "-nostdinc"],
 )
 
-b.attach_kprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_entry")
-b.attach_kretprobe(event="__pick_next_task_fair", fn_name="__pick_next_task_fair_ret")
+b.attach_kprobe(event="pick_next_task_fair", fn_name="pick_next_task_fair_entry")
+b.attach_kretprobe(event="pick_next_task_fair", fn_name="pick_next_task_fair_ret")
 b.attach_kprobe(event="enqueue_task_fair", fn_name="enqueue_task_fair_entry")
 b.attach_kprobe(event="dequeue_task_fair", fn_name="dequeue_task_fair_entry")
 

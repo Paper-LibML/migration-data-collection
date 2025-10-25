@@ -86,7 +86,7 @@ int dequeue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_str
     return 0;
 }
 
-int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
+int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *prev, struct rq_flags *rf) {
 	/* Collect data at entry of __pick_next_task_fair */
 	struct data_t data = {};
 	u32 cpu = bpf_get_smp_processor_id();
@@ -97,7 +97,7 @@ int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	bpf_get_current_comm(&data.comm, sizeof(data.comm));
 
 	/* Current task (prev) inferred from context */
-	struct task_struct *curr = (struct task_struct *)bpf_get_current_task();
+	struct task_struct *curr = prev;
 
 	/* Task data */
 	data.task_load = curr->se.load.weight;
@@ -122,7 +122,7 @@ int __pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq) {
 	return 0;
 }
 
-int __pick_next_task_fair_ret (struct pt_regs *ctx) {
+int pick_next_task_fair_ret (struct pt_regs *ctx) {
 	u32 cpu = bpf_get_smp_processor_id();
 	struct data_t *data_ptr = (struct data_t *) data_hash.lookup (&cpu);
 
