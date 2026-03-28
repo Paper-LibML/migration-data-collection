@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import random
 from pathlib import Path
 from collections import Counter
 from typing import Counter as CounterType, List, Tuple
@@ -173,6 +174,26 @@ def main() -> None:
     indices_to_keep = [i for i in range(feature_width) if i not in skip_indices]
     features_header = [feature_header[i] for i in indices_to_keep]
 
+    pid_indices = {}
+    vruntime_indices = {}
+    for idx, name in enumerate(features_header):
+        if name.startswith("pid_"):
+            try:
+                pid_num = int(name.split("_", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            pid_indices[pid_num] = idx
+        elif name.startswith("vruntime_"):
+            try:
+                vr_num = int(name.split("_", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            vruntime_indices[vr_num] = idx
+    pair_positions = [
+        (pid_indices[n], vruntime_indices[n])
+        for n in sorted(set(pid_indices) & set(vruntime_indices))
+    ]
+
     labels_path = output_labels_path(csv_path)
     features_path = output_features_path(csv_path)
 
@@ -191,8 +212,32 @@ def main() -> None:
         for row in reader:
             feature_values, label_value = split_row(row)
             padded_features = pad_values(feature_values, feature_width)
-            label_writer.writerow([label_value])
-            feature_writer.writerow([padded_features[i] for i in indices_to_keep])
+            selected_features = [padded_features[i] for i in indices_to_keep]
+            new_label_value = label_value
+            if pair_positions:
+                pair_data = [
+                    (pair_idx, selected_features[pid_idx], selected_features[vr_idx])
+                    for pair_idx, (pid_idx, vr_idx) in enumerate(pair_positions)
+                ]
+                random.shuffle(pair_data)
+                try:
+                    target_pair_index = int(label_value)
+                except (TypeError, ValueError):
+                    target_pair_index = None
+                new_target_index = None
+                for dest_idx, (pid_idx, vr_idx) in enumerate(pair_positions):
+                    original_idx, pid_val, vr_val = pair_data[dest_idx]
+                    selected_features[pid_idx] = pid_val
+                    selected_features[vr_idx] = vr_val
+                    if (
+                        target_pair_index is not None
+                        and original_idx == target_pair_index
+                    ):
+                        new_target_index = dest_idx
+                if new_target_index is not None:
+                    new_label_value = str(new_target_index)
+            label_writer.writerow([new_label_value])
+            feature_writer.writerow(selected_features)
 
     print(f"Prepared label CSV: {labels_path}")
     print(f"Prepared feature CSV: {features_path}")
