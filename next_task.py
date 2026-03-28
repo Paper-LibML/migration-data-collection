@@ -3,6 +3,8 @@ import csv
 import glob
 import itertools
 import logging
+import traceback
+import random
 import os
 import subprocess
 import time
@@ -173,9 +175,10 @@ attrs = [
     "next_vruntime",
 ]
 
+TARGET = 80
 
 csvfile.writerow(
-    attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"]
+    attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"] + list(itertools.chain.from_iterable([[f'pid_{i}', f'vruntime_{i}'] for i in range(TARGET)]))
 )
 
 
@@ -208,6 +211,7 @@ def read_temps_from_fds():
 
 
 rows_written = 0
+max_waiting = 0
 cmd_start_mono = None
 
 logging.basicConfig(level=logging.ERROR)
@@ -251,12 +255,13 @@ def dump(cpu, data, size):
 
     global rows_written
     rows_written += 1
-    csvfile.writerow(row)
 
     if args.console:
         print("--- Entry")
+
         for a in attrs:
             print(f"{a}: {getattr(event, a)}")
+
         print(f"energy_uj: {energy}")
         print(f"energy_j: {energy_j:.6f}")
         print(f"delta_uj: {delta}")
@@ -276,25 +281,39 @@ def dump(cpu, data, size):
 
         waiting.sort(key=lambda x: x[1])
 
+        global max_waiting
+        if len(waiting) > max_waiting:
+            print(f'Max waiting so far: {max_waiting}')
+            max_waiting = len(waiting )
+
         if waiting:
             if event.next_vruntime <= waiting[0][1]:
                 logging.info("Smallest one chosen")
             else:
                 logging.info("FUBAR")
         else:
-            logging.info("Only one waiting")
+            logging.info("No waiting tasks tracked for CPU %d", cpu)
 
-        csvfile.writerow(
-            itertools.chain(
-                (f"{pid}:{vr}" for pid, vr in waiting),
-                [f"{event.next_pid}:{event.next_vruntime}"],
-            )
-        )
+        max_vruntime = 2**63 - 1
+        all_waiting = {(event.next_pid, event.next_vruntime)}
+        all_waiting = all_waiting | set((pid, vr) for pid, vr in waiting)
+        all_waiting = list(all_waiting)
+        # padding = TARGET - len(all_waiting)
+        # all_waiting += [(0, max_vruntime)] * padding
 
-        if event.next_pid not in (w[0] for w in waiting):
-            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} not tracked")
+        # assert(len(all_waiting) == TARGET)
+
+        random.shuffle(all_waiting)
+        target = next((i for i, (pid, vruntime) in enumerate(all_waiting) if vruntime == event.next_vruntime), None)
+
+        csvfile.writerow(itertools.chain(row, 
+                                         list(itertools.chain.from_iterable(all_waiting)),
+                                         [target]))
+
+        if event.next_pid in (w[0] for w in waiting):
+            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} still in waiting map")
         else:
-            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} WAS tracked")
+            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} removed from waiting map (expected)")
 
         if args.console:
             if waiting:
@@ -306,6 +325,7 @@ def dump(cpu, data, size):
                 print("waiting_pids_vruntime: <none>")
     except Exception as e:
         print(f"waiting_pids_vruntime: <error> {e}")
+        traceback.print_exc()
 
 
 lost_events = 0
