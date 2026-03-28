@@ -99,6 +99,29 @@ int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_s
 	/* Current task (prev) inferred from context */
 	struct task_struct *curr = prev;
 
+	/* Refresh rq_wait entry for the task we just preempted, if it stays runnable */
+	if (curr) {
+		u32 prev_pid = 0;
+		u32 rq_cpu = 0;
+		unsigned int on_rq = 0;
+		u64 prev_vruntime = 0;
+		struct rqkey prev_key = {};
+
+		bpf_probe_read_kernel(&prev_pid, sizeof(prev_pid), &curr->pid);
+		bpf_probe_read_kernel(&rq_cpu, sizeof(rq_cpu), &rq->cpu);
+		bpf_probe_read_kernel(&on_rq, sizeof(on_rq), &curr->se.on_rq);
+
+		prev_key.cpu = rq_cpu;
+		prev_key.pid = prev_pid;
+
+		if (prev_pid && on_rq) {
+			bpf_probe_read_kernel(&prev_vruntime, sizeof(prev_vruntime), &curr->se.vruntime);
+			rq_wait.update(&prev_key, &prev_vruntime);
+		} else if (prev_pid) {
+			rq_wait.delete(&prev_key);
+		}
+	}
+
 	/* Task data */
 	data.task_load = curr->se.load.weight;
 	data.task_load_avg = curr->se.avg.load_avg;
@@ -140,6 +163,13 @@ int pick_next_task_fair_ret (struct pt_regs *ctx) {
 	}
 	data.next_pid = next_pid;
 	data.next_vruntime = next_vruntime;
+
+	if (next_pid) {
+		struct rqkey next_key = {};
+		next_key.cpu = cpu;
+		next_key.pid = next_pid;
+		rq_wait.delete(&next_key);
+	}
     
 	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
