@@ -1,15 +1,14 @@
 /**
  * EEVDF Scheduler Data Collection BPF Program
- * 
+ *
  * Adapted for Linux 6.12 EEVDF (Earliest Eligible Virtual Deadline First) scheduler.
  * Collects task scheduling data including deadline, slice, and vlag metrics.
  */
 
-#include "/home/gic/Kernels/linux/include/uapi/linux/ptrace.h"
-#include "/home/gic/Kernels/linux/include/linux/sched.h"
-#include "/home/gic/Kernels/linux/include/linux/cpumask.h"
-#include "/home/gic/Kernels/linux/include/linux/sched/idle.h"
-#include "/home/gic/Kernels/linux/kernel/sched/sched.h"
+#include "/mnt/linux-for-tests/include/uapi/linux/ptrace.h"
+#include "/mnt/linux-for-tests/include/linux/sched.h"
+#include "/mnt/linux-for-tests/include/linux/cpumask.h"
+#include "/mnt/linux-for-tests/include/linux/sched/idle.h"
 
 #include "fair.h"
 
@@ -126,14 +125,14 @@ int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_s
 	data.task_load = curr->se.load.weight;
 	data.task_load_avg = curr->se.avg.load_avg;
 	data.task_util_avg = curr->se.avg.util_avg;
-	
+
 	/* EEVDF-specific task metrics */
 	data.task_vruntime = curr->se.vruntime;
 	data.task_deadline = curr->se.deadline;
 	data.task_slice = curr->se.slice;
 	data.task_vlag = curr->se.vlag;
 	data.task_min_vruntime = curr->se.min_vruntime;
-	
+
 	data.task_nr_migrations = curr->se.nr_migrations;
 	data.start_runtime = curr->se.exec_start;
 
@@ -166,7 +165,7 @@ int pick_next_task_fair_ret (struct pt_regs *ctx) {
 	u64 next_vruntime = 0;
 	u64 next_deadline = 0;
 	u64 next_slice = 0;
-	
+
 	if (next) {
 		bpf_probe_read_kernel(&next_pid, sizeof(next_pid), &next->pid);
 		bpf_probe_read_kernel(&next_vruntime, sizeof(next_vruntime), &next->se.vruntime);
@@ -184,7 +183,7 @@ int pick_next_task_fair_ret (struct pt_regs *ctx) {
 		next_key.pid = next_pid;
 		rq_wait.delete(&next_key);
 	}
-    
+
 	data.return_value = (u64)PT_REGS_RC (ctx);
 	events.perf_submit (ctx, &data, sizeof (struct data_t));
 	data_hash.delete(&cpu);

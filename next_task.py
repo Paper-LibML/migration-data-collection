@@ -82,7 +82,7 @@ c_file = "next_task.c"
 
 b = BPF(
     src_file=c_file,
-    cflags=["-I/home/gic/Kernels/linux/include", "-nostdinc"],
+    cflags=["-I/mnt/linux-for-tests/include", "-nostdinc"],
 )
 
 b.attach_kprobe(event="pick_next_task_fair", fn_name="pick_next_task_fair_entry")
@@ -321,7 +321,7 @@ def dump(cpu, data, size):
         random.shuffle(all_waiting)
         target = next((i for i, (pid, deadline) in enumerate(all_waiting) if deadline == event.next_deadline), None)
 
-        csvfile.writerow(itertools.chain(row, 
+        csvfile.writerow(itertools.chain(row,
                                          list(itertools.chain.from_iterable(all_waiting)),
                                          [target]))
 
