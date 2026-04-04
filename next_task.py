@@ -80,6 +80,7 @@ if args.cmd and args.cmd[0] == '--':
 
 c_file = "next_task.c"
 
+# TODO: Modify route for kernel
 b = BPF(
     src_file=c_file,
     cflags=["-I/mnt/linux-for-tests/include", "-nostdinc"],
