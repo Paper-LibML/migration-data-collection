@@ -195,9 +195,29 @@ attrs = [
 
 TARGET = 80
 
-# Write CSV header with EEVDF-adapted column names (deadline instead of vruntime)
+# -- Full diagnostic CSV (rich EEVDF fields) --
 csvfile.writerow(
-    attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"] + list(itertools.chain.from_iterable([[f'pid_{i}', f'deadline_{i}'] for i in range(TARGET)]))
+    attrs + ["energy", "energy_j", "delta", "cpu_temp_mC", "cmd_elapsed_s"]
+    + list(itertools.chain.from_iterable(
+        [f'pid_{i}', f'vruntime_{i}', f'deadline_{i}'] for i in range(TARGET)
+    ))
+    + ["label"]
+)
+
+# -- ML feature-vector CSV (matches kernel hook format exactly) --
+# Format: label, hdr_0..hdr_19, pid_0, vruntime_0, deadline_0, pid_1, ...
+HDR_SLOTS   = 20
+TASK_FIELDS = 3   # pid, vruntime, deadline  — must match dtree.h DTREE_TASK_FIELDS
+
+ml_csv_file = args.o + ".ml.csv"
+ml_ofile    = open(ml_csv_file, "w")
+ml_csvfile  = csv.writer(ml_ofile)
+ml_csvfile.writerow(
+    ["label"]
+    + [f"hdr_{i}" for i in range(HDR_SLOTS)]
+    + list(itertools.chain.from_iterable(
+        [f'pid_{i}', f'vruntime_{i}', f'deadline_{i}'] for i in range(TARGET)
+    ))
 )
 
 
@@ -289,56 +309,74 @@ def dump(cpu, data, size):
 
         print()
 
-    # Snapshot EEVDF waiting tasks for this CPU from rq_wait map (stores deadline now)
+    # Snapshot EEVDF waiting tasks for this CPU from rq_wait map
+    # rq_wait now stores struct task_sched_info {vruntime, deadline}
     try:
-        rq_wait = b.get_table("rq_wait")
+        rq_wait_map = b.get_table("rq_wait")
+        # waiting: list of (pid, vruntime, deadline)
         waiting = []
-        for k, v in rq_wait.items():
+        for k, v in rq_wait_map.items():
             if k.cpu == cpu:
-                waiting.append((k.pid, int(v.value)))
+                waiting.append((k.pid, int(v.vruntime), int(v.deadline)))
 
-        # Sort by deadline (EEVDF ordering) instead of vruntime
-        waiting.sort(key=lambda x: x[1])
+        # Sort by deadline (EEVDF natural ordering)
+        waiting.sort(key=lambda x: x[2])
 
         global max_waiting
         if len(waiting) > max_waiting:
-            print(f'Max waiting so far: {max_waiting}')
-            max_waiting = len(waiting )
+            print(f'Max waiting so far: {len(waiting)}')
+            max_waiting = len(waiting)
 
         if waiting:
-            # In EEVDF, the chosen task should have the earliest deadline among eligible tasks
-            if event.next_deadline <= waiting[0][1]:
+            if event.next_deadline <= waiting[0][2]:
                 logging.info("Earliest deadline chosen")
             else:
                 logging.info("FUBAR - deadline ordering violated")
         else:
             logging.info("No waiting tasks tracked for CPU %d", cpu)
 
-        max_deadline = 2**63 - 1
-        all_waiting = {(event.next_pid, event.next_deadline)}
-        all_waiting = all_waiting | set((pid, dl) for pid, dl in waiting)
-        all_waiting = list(all_waiting)
+        # Include the chosen task in the pool (it was removed from the map on return)
+        chosen = (event.next_pid, int(event.next_vruntime), int(event.next_deadline))
+        all_waiting = list({t[0]: t for t in waiting + [chosen]}.values())  # dedup by pid
 
         random.shuffle(all_waiting)
-        target = next((i for i, (pid, deadline) in enumerate(all_waiting) if deadline == event.next_deadline), None)
+        label = next(
+            (i for i, (pid, vr, dl) in enumerate(all_waiting) if pid == event.next_pid),
+            None
+        )
 
-        csvfile.writerow(itertools.chain(row,
-                                         list(itertools.chain.from_iterable(all_waiting)),
-                                         [target]))
+        # -- Full diagnostic CSV row --
+        csvfile.writerow(itertools.chain(
+            row,
+            list(itertools.chain.from_iterable(
+                (pid, vr, dl) for pid, vr, dl in all_waiting
+            )),
+            [label]
+        ))
 
-        if event.next_pid in (w[0] for w in waiting):
-            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} still in waiting map")
-        else:
-            logging.info(f"Chosen PID (CPU {cpu}) {event.next_pid} removed from waiting map (expected)")
+        # -- ML feature-vector CSV row --
+        # [label] + [0]*HDR_SLOTS + [pid, vruntime, deadline] * n_tasks
+        # Pad to TARGET tasks with zeros
+        ml_feats = [0] * HDR_SLOTS
+        for pid, vr, dl in all_waiting[:TARGET]:
+            ml_feats.extend([pid, vr, dl])
+        # Pad remaining task slots with zeros
+        filled = len(all_waiting[:TARGET])
+        for _ in range(TARGET - filled):
+            ml_feats.extend([0, 0, 0])
+
+        ml_csvfile.writerow([label] + ml_feats)
 
         if args.console:
             if waiting:
                 print(
-                    "waiting_pids_deadline:",
-                    ", ".join(f"{pid}:{dl}" for pid, dl in waiting),
+                    "waiting (pid:vruntime:deadline):",
+                    ", ".join(f"{pid}:{vr}:{dl}" for pid, vr, dl in waiting),
                 )
             else:
-                print("waiting_pids_deadline: <none>")
+                print("waiting: <none>")
+            if label is not None:
+                print(f"label (chosen position in shuffled list): {label}")
     except Exception as e:
         print(f"waiting_pids_deadline: <error> {e}")
         traceback.print_exc()
@@ -427,6 +465,12 @@ if args.cmd:
         print(f"Lost events (perf buffer): {lost_events}")
         if cmd_start_mono is not None:
             print(f"Command runtime: {time.monotonic() - cmd_start_mono:.3f} s")
+        print(f"ML feature-vector CSV written to: {ml_csv_file}")
+        try:
+            if not ml_ofile.closed:
+                ml_ofile.close()
+        except Exception:
+            pass
         # close any opened fds
         for fd in FDS:
             if fd:

@@ -55,24 +55,31 @@ BPF_PERF_OUTPUT(events);
 
 BPF_HASH(data_hash, u32, struct data_t);
 
-/* Key for tracking waiting tasks: (cpu, pid) -> deadline */
+/* Key for tracking waiting tasks: (cpu, pid) -> {vruntime, deadline} */
 struct rqkey {
 	u32 cpu;
 	u32 pid;
 };
-BPF_HASH(rq_wait, struct rqkey, u64);
+
+/* Stores per-task scheduler fields needed for the ML feature vector */
+struct task_sched_info {
+	u64 vruntime;
+	u64 deadline;
+};
+
+BPF_HASH(rq_wait, struct rqkey, struct task_sched_info);
 
 
 int enqueue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *p, int flags) {
 	struct rqkey k = {};
-	u64 deadline = 0;
+	struct task_sched_info info = {};
 
-	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
-	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
-	/* Store deadline instead of vruntime for EEVDF ordering */
-	bpf_probe_read_kernel(&deadline, sizeof(deadline), &p->se.deadline);
+	bpf_probe_read_kernel(&k.cpu,          sizeof(k.cpu),          &rq->cpu);
+	bpf_probe_read_kernel(&k.pid,          sizeof(k.pid),          &p->pid);
+	bpf_probe_read_kernel(&info.vruntime,  sizeof(info.vruntime),  &p->se.vruntime);
+	bpf_probe_read_kernel(&info.deadline,  sizeof(info.deadline),  &p->se.deadline);
 
-	rq_wait.update(&k, &deadline);
+	rq_wait.update(&k, &info);
 	return 0;
 }
 
@@ -114,9 +121,11 @@ int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_s
 		prev_key.pid = prev_pid;
 
 		if (prev_pid && on_rq) {
-			/* Store deadline for EEVDF ordering */
-			bpf_probe_read_kernel(&prev_deadline, sizeof(prev_deadline), &curr->se.deadline);
-			rq_wait.update(&prev_key, &prev_deadline);
+			struct task_sched_info prev_info = {};
+			bpf_probe_read_kernel(&prev_deadline,        sizeof(prev_deadline),        &curr->se.deadline);
+			bpf_probe_read_kernel(&prev_info.vruntime,   sizeof(prev_info.vruntime),   &curr->se.vruntime);
+			prev_info.deadline = prev_deadline;
+			rq_wait.update(&prev_key, &prev_info);
 		} else if (prev_pid) {
 			rq_wait.delete(&prev_key);
 		}
