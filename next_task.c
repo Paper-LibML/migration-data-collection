@@ -33,11 +33,11 @@ struct data_t {
 	unsigned long src_rq_nr_running;
 	unsigned long src_rq_util_avg;
 	/* EEVDF-specific fields */
-	u64 task_vruntime;       /* virtual runtime (still used in EEVDF) */
+	u64 task_vruntime;       /* virtual runtime */
 	u64 task_deadline;       /* task's virtual deadline */
 	u64 task_slice;          /* task's time slice */
 	s64 task_vlag;           /* virtual lag for eligibility */
-	u64 task_min_vruntime;   /* minimum vruntime tracking */
+	u64 task_min_vruntime;   /* min vruntime of RB subtree rooted at this se */
 	u64 task_nr_migrations;
 	u64 start_runtime;
 	int numa_preferred_nid;
@@ -48,6 +48,9 @@ struct data_t {
 	u64 next_vruntime;
 	u64 next_deadline;       /* chosen task's deadline */
 	u64 next_slice;          /* chosen task's slice */
+	/* cfs_rq global state (read from se.cfs_rq for correct offsets) */
+	u64 cfs_min_vruntime;    /* cfs_rq->min_vruntime: global eligibility reference */
+	u32 cfs_rb_num_nodes;    /* cfs_rq->tasks_timeline.rb_root.rb_num_nodes */
 };
 
 
@@ -74,7 +77,7 @@ int enqueue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_str
 	struct rqkey k = {};
 	struct task_sched_info info = {};
 
-	bpf_probe_read_kernel(&k.cpu,          sizeof(k.cpu),          &rq->cpu);
+	k.cpu = bpf_get_smp_processor_id();
 	bpf_probe_read_kernel(&k.pid,          sizeof(k.pid),          &p->pid);
 	bpf_probe_read_kernel(&info.vruntime,  sizeof(info.vruntime),  &p->se.vruntime);
 	bpf_probe_read_kernel(&info.deadline,  sizeof(info.deadline),  &p->se.deadline);
@@ -85,11 +88,11 @@ int enqueue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_str
 
 int dequeue_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *p, int flags) {
 	struct rqkey k = {};
-	bpf_probe_read_kernel(&k.cpu, sizeof(k.cpu), &rq->cpu);
+	k.cpu = bpf_get_smp_processor_id();
 	bpf_probe_read_kernel(&k.pid, sizeof(k.pid), &p->pid);
 
-    rq_wait.delete(&k);
-    return 0;
+	rq_wait.delete(&k);
+	return 0;
 }
 
 int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_struct *prev, struct rq_flags *rf) {
@@ -114,7 +117,7 @@ int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_s
 		struct rqkey prev_key = {};
 
 		bpf_probe_read_kernel(&prev_pid, sizeof(prev_pid), &curr->pid);
-		bpf_probe_read_kernel(&rq_cpu, sizeof(rq_cpu), &rq->cpu);
+		rq_cpu = bpf_get_smp_processor_id();
 		bpf_probe_read_kernel(&on_rq, sizeof(on_rq), &curr->se.on_rq);
 
 		prev_key.cpu = rq_cpu;
@@ -146,14 +149,20 @@ int pick_next_task_fair_entry (struct pt_regs *ctx, struct rq *rq, struct task_s
 	data.task_nr_migrations = curr->se.nr_migrations;
 	data.start_runtime = curr->se.exec_start;
 
-	/* Runqueue data (treat as source rq) */
-	data.src_rq_load = rq->cfs.load.weight;
-	data.src_rq_load_avg = rq->cfs.avg.load_avg;
-	data.src_rq_nr_running = rq->cfs.nr_running;
-	data.src_rq_util_avg = rq->cfs.avg.util_avg;
+	/* Runqueue data via se.cfs_rq (avoids broken rq->cfs offset) */
+	struct cfs_rq *cfs = NULL;
+	bpf_probe_read_kernel(&cfs, sizeof(cfs), &curr->se.cfs_rq);
+	if (cfs) {
+		bpf_probe_read_kernel(&data.src_rq_load,       sizeof(data.src_rq_load),       &cfs->load.weight);
+		bpf_probe_read_kernel(&data.src_rq_load_avg,   sizeof(data.src_rq_load_avg),   &cfs->avg.load_avg);
+		bpf_probe_read_kernel(&data.src_rq_nr_running, sizeof(data.src_rq_nr_running), &cfs->nr_running);
+		bpf_probe_read_kernel(&data.src_rq_util_avg,   sizeof(data.src_rq_util_avg),   &cfs->avg.util_avg);
+		bpf_probe_read_kernel(&data.cfs_min_vruntime,  sizeof(data.cfs_min_vruntime),  &cfs->min_vruntime);
+		bpf_probe_read_kernel(&data.cfs_rb_num_nodes,  sizeof(data.cfs_rb_num_nodes),  &cfs->tasks_timeline.rb_root.rb_num_nodes);
+	}
 
 	data.numa_preferred_nid = curr->numa_preferred_nid;
-	data.delta = rq->clock_task - curr->se.exec_start;
+	data.delta = bpf_ktime_get_ns() - curr->se.exec_start;
 
 	data.src_cpu = bpf_get_smp_processor_id();
 

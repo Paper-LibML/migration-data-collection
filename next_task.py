@@ -191,6 +191,9 @@ attrs = [
     "next_vruntime",
     "next_deadline",
     "next_slice",
+    # cfs_rq global state
+    "cfs_min_vruntime",
+    "cfs_rb_num_nodes",
 ]
 
 TARGET = 80
